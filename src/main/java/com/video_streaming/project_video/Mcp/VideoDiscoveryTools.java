@@ -4,6 +4,7 @@ import com.video_streaming.project_video.DTOs.VideoDTO;
 import com.video_streaming.project_video.Enums.VideoCategory;
 import com.video_streaming.project_video.Service.DiscoveryService;
 import com.video_streaming.project_video.Service.VideoService;
+import com.video_streaming.project_video.Enums.ApiKeyScope;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -29,6 +30,7 @@ public class VideoDiscoveryTools {
             @ToolParam(required = false, description = "Tags to filter by") List<String> tags,
             @ToolParam(required = false, description = "Zero-based page number (default 0)") Integer page,
             @ToolParam(required = false, description = "Page size, max 25 (default 10)") Integer size) {
+        McpScopes.require(ApiKeyScope.READ);
         return McpSupport.page(videoService.searchVideos(query, categories, tags, McpSupport.pageable(page, size, NEWEST_FIRST)));
     }
 
@@ -36,6 +38,7 @@ public class VideoDiscoveryTools {
     public Map<String, Object> listLatestVideos(
             @ToolParam(required = false, description = "Zero-based page number (default 0)") Integer page,
             @ToolParam(required = false, description = "Page size, max 25 (default 10)") Integer size) {
+        McpScopes.require(ApiKeyScope.READ);
         return McpSupport.page(videoService.getAllVideos(McpSupport.pageable(page, size, NEWEST_FIRST)));
     }
 
@@ -43,6 +46,7 @@ public class VideoDiscoveryTools {
     public Map<String, Object> getTrendingVideos(
             @ToolParam(required = false, description = "Zero-based page number (default 0)") Integer page,
             @ToolParam(required = false, description = "Page size, max 25 (default 10)") Integer size) {
+        McpScopes.require(ApiKeyScope.READ);
         return McpSupport.page(discoveryService.getTrendingVideos(McpSupport.pageable(page, size)));
     }
 
@@ -51,16 +55,19 @@ public class VideoDiscoveryTools {
             @ToolParam(description = "Video id") Long videoId,
             @ToolParam(required = false, description = "Zero-based page number (default 0)") Integer page,
             @ToolParam(required = false, description = "Page size, max 25 (default 10)") Integer size) {
+        McpScopes.require(ApiKeyScope.READ);
         return McpSupport.page(discoveryService.getRelatedVideos(videoId, McpSupport.pageable(page, size)));
     }
 
     @Tool(name = "get_video", description = "Get full details of a video by its numeric id, including title, uploader, stats and HLS stream URL.")
     public VideoDTO getVideo(@ToolParam(description = "Video id") Long videoId) {
+        McpScopes.require(ApiKeyScope.READ);
         return videoService.viewVideo(videoId);
     }
 
     @Tool(name = "get_video_by_slug", description = "Get full details of a video by its URL slug.")
     public VideoDTO getVideoBySlug(@ToolParam(description = "Video slug as used in the watch URL") String slug) {
+        McpScopes.require(ApiKeyScope.READ);
         return videoService.viewVideoBySlug(slug);
     }
 
@@ -69,6 +76,7 @@ public class VideoDiscoveryTools {
             @ToolParam(description = "Uploader's user id") String userId,
             @ToolParam(required = false, description = "Zero-based page number (default 0)") Integer page,
             @ToolParam(required = false, description = "Page size, max 25 (default 10)") Integer size) {
+        McpScopes.require(ApiKeyScope.READ);
         return McpSupport.page(videoService.getVideosByUserId(userId, McpSupport.pageable(page, size, NEWEST_FIRST)));
     }
 
@@ -76,6 +84,7 @@ public class VideoDiscoveryTools {
     public List<String> getSearchSuggestions(
             @ToolParam(description = "Query prefix") String prefix,
             @ToolParam(required = false, description = "Max suggestions, up to 20 (default 10)") Integer limit) {
+        McpScopes.require(ApiKeyScope.READ);
         int safeLimit = limit == null || limit < 1 ? 10 : Math.min(limit, 20);
         return discoveryService.getSearchSuggestions(prefix, safeLimit);
     }

@@ -656,3 +656,22 @@ player.vttThumbnails({
 });
 ```
 
+---
+
+## 8. Personal API Keys (MCP access) — Settings page
+
+Users create keys for AI clients (Claude Desktop, etc.) that connect to `https://buzzclips.app/mcp`. All three endpoints need the normal Firebase `Authorization: Bearer <idToken>`; API keys themselves are rejected here.
+
+| Method | Path | Body | Response |
+|--------|------|------|----------|
+| `POST` | `/api/keys` | `{ "name": "Claude Desktop", "scopes": ["READ","WRITE","UPLOAD"], "expiresInDays": 90 }` | `201` `{ id, name, key, keyPrefix, scopes, createdAt, expiresAt }` |
+| `GET` | `/api/keys` | – | `200` `[{ id, name, keyPrefix, scopes, createdAt, expiresAt, lastUsedAt }]` |
+| `DELETE` | `/api/keys/{id}` | – | `204` |
+
+UI notes:
+- `key` is returned **only once** in the `POST` response. Show it in a copy-to-clipboard dialog with a "you won't see this again" warning; never store it client-side.
+- Scopes: `READ` (default), `WRITE` (comments, likes, playlists, metadata edits), `UPLOAD` (video uploads). Offer checkboxes; preselect `READ`.
+- `expiresInDays`: 1–365, default 90. Max 10 active keys per user (`400` with a message when exceeded).
+- List shows `keyPrefix` (e.g. `bzk_AbCd1234`) and `lastUsedAt` (updated at most every 5 minutes) so users can identify and revoke keys.
+- Endpoints are rate-limited to 10 requests/minute.
+

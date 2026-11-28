@@ -8,6 +8,7 @@ import com.video_streaming.project_video.Enums.VideoVisibility;
 import com.video_streaming.project_video.Service.CreatorStudioService;
 import com.video_streaming.project_video.Service.VideoService;
 import com.video_streaming.project_video.Utils.SecurityUtils;
+import com.video_streaming.project_video.Enums.ApiKeyScope;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -27,6 +28,7 @@ public class CreatorTools {
 
     @Tool(name = "get_my_channel_analytics", description = "Get creator analytics (views, likes, subscribers, top videos) for the signed-in user's channel.")
     public CreatorAnalyticsDTO getMyAnalytics() {
+        McpScopes.require(ApiKeyScope.READ);
         return creatorStudioService.getCreatorAnalytics(SecurityUtils.getCurrentUserId());
     }
 
@@ -34,6 +36,7 @@ public class CreatorTools {
     public Map<String, Object> listMyVideos(
             @ToolParam(required = false, description = "Zero-based page number (default 0)") Integer page,
             @ToolParam(required = false, description = "Page size, max 25 (default 10)") Integer size) {
+        McpScopes.require(ApiKeyScope.READ);
         String userId = SecurityUtils.getCurrentUserId();
         return McpSupport.page(videoService.getVideosByUserId(userId,
                 McpSupport.pageable(page, size, Sort.by("videoId").descending())));
@@ -47,6 +50,7 @@ public class CreatorTools {
             @ToolParam(required = false, description = "New tags (replaces existing)") List<String> tags,
             @ToolParam(required = false, description = "New category") VideoCategory category,
             @ToolParam(required = false, description = "New visibility: PUBLIC, UNLISTED or PRIVATE") VideoVisibility visibility) {
+        McpScopes.require(ApiKeyScope.WRITE);
         String userId = SecurityUtils.getCurrentUserId();
         rateLimiter.check(McpRateLimiter.Tier.WRITES, userId);
         VideoMetadataUpdateRequest request = new VideoMetadataUpdateRequest(title, description, tags, category, visibility);

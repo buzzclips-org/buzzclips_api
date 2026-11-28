@@ -4,6 +4,7 @@ import com.video_streaming.project_video.DTOs.CommentDTO;
 import com.video_streaming.project_video.DTOs.CommentRequestDTO;
 import com.video_streaming.project_video.Service.CommentService;
 import com.video_streaming.project_video.Utils.SecurityUtils;
+import com.video_streaming.project_video.Enums.ApiKeyScope;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -27,12 +28,14 @@ public class CommentTools {
             @ToolParam(required = false, description = "Sort order: newest (default) or top") String sort,
             @ToolParam(required = false, description = "Zero-based page number (default 0)") Integer page,
             @ToolParam(required = false, description = "Page size, max 25 (default 10)") Integer size) {
+        McpScopes.require(ApiKeyScope.READ);
         String safeSort = sort == null || sort.isBlank() ? "newest" : sort;
         return McpSupport.page(commentService.getComments(videoId, safeSort, McpSupport.pageable(page, size)));
     }
 
     @Tool(name = "get_comment_replies", description = "List replies to a comment.")
     public List<CommentDTO> getReplies(@ToolParam(description = "Parent comment id") Long commentId) {
+        McpScopes.require(ApiKeyScope.READ);
         return commentService.getReplies(commentId);
     }
 
@@ -42,6 +45,7 @@ public class CommentTools {
             @ToolParam(description = "Comment text, max 2000 characters") String content,
             @ToolParam(required = false, description = "Parent comment id when replying") Long parentCommentId,
             @ToolParam(required = false, description = "Optional video timestamp in seconds the comment refers to") Integer timestampInSeconds) {
+        McpScopes.require(ApiKeyScope.WRITE);
         String userId = SecurityUtils.getCurrentUserId();
         validateContent(content);
         rateLimiter.check(McpRateLimiter.Tier.COMMENTS, userId);
@@ -57,6 +61,7 @@ public class CommentTools {
     public CommentDTO editComment(
             @ToolParam(description = "Comment id") Long commentId,
             @ToolParam(description = "New comment text, max 2000 characters") String content) {
+        McpScopes.require(ApiKeyScope.WRITE);
         String userId = SecurityUtils.getCurrentUserId();
         validateContent(content);
         rateLimiter.check(McpRateLimiter.Tier.COMMENTS, userId);

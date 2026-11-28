@@ -157,7 +157,11 @@ REDIS_HOST=localhost
 
 The API also runs a [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp` (Streamable HTTP), so AI clients such as Claude can browse and act on BuzzClips.
 
-**Auth:** every request needs `Authorization: Bearer <Firebase ID token>`, the same token the frontend uses. Tools act as that user.
+**Auth:** use a personal API key (recommended) or a Firebase ID token. Either way, tools act as that user.
+
+- **Personal API keys** (`bzk_…`) don't expire hourly like Firebase tokens, so they suit MCP clients with a fixed header. Create one with a Firebase token via `POST /api/keys` (`{"name": "Claude Desktop", "scopes": ["READ","WRITE","UPLOAD"], "expiresInDays": 90}`); the full key is shown once. List with `GET /api/keys`, revoke with `DELETE /api/keys/{id}`.
+- Scopes: `READ` (browse, own playlists/analytics), `WRITE` (comments, likes, playlists, metadata edits), `UPLOAD` (video uploads). Default `READ`, expiry 1–365 days (default 90), max 10 active keys per user.
+- Keys are **only accepted on `/mcp`**; the REST API stays Firebase-only, so a leaked key can't manage keys or reach other endpoints. Only a SHA-256 hash is stored.
 
 **Tools**
 
@@ -180,7 +184,7 @@ Uploads default to `PRIVATE`, accept only video MIME types, are capped by `buzzc
     "buzzclips": {
       "type": "http",
       "url": "https://buzzclips.app/mcp",
-      "headers": { "Authorization": "Bearer <FIREBASE_ID_TOKEN>" }
+      "headers": { "Authorization": "Bearer bzk_your_api_key" }
     }
   }
 }

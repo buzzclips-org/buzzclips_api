@@ -26,6 +26,7 @@ import static com.video_streaming.project_video.Enums.SupportVariables.WHITELIST
 public class SecurityConfig {
 
     private final FirebaseTokenFilter firebaseTokenFilter;
+    private final com.video_streaming.project_video.Filter.ApiKeyAuthFilter apiKeyAuthFilter;
     private final com.video_streaming.project_video.Filter.RateLimitingFilter rateLimitingFilter;
 
     @Bean
@@ -54,7 +55,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(WHITELISTED_PATHS.toArray(new String[0])).permitAll()
                         .anyRequest().authenticated())
-                .addFilterBefore(firebaseTokenFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(apiKeyAuthFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(firebaseTokenFilter, com.video_streaming.project_video.Filter.ApiKeyAuthFilter.class)
                 .addFilterAfter(rateLimitingFilter, FirebaseTokenFilter.class);
 
         return http.build();

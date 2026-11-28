@@ -8,6 +8,7 @@ import com.video_streaming.project_video.Enums.VideoVisibility;
 import com.video_streaming.project_video.Service.VideoService;
 import com.video_streaming.project_video.Utils.SecurityUtils;
 import com.video_streaming.project_video.Utils.TranscodeProgressManager;
+import com.video_streaming.project_video.Enums.ApiKeyScope;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -42,6 +43,7 @@ public class UploadTools {
     public Map<String, Object> requestVideoUpload(
             @ToolParam(description = "Original file name, e.g. clip.mp4") String fileName,
             @ToolParam(description = "Video MIME type: video/mp4, video/quicktime, video/webm, video/x-matroska, video/x-msvideo or video/mpeg") String contentType) {
+        McpScopes.require(ApiKeyScope.UPLOAD);
         String userId = SecurityUtils.getCurrentUserId();
         if (fileName == null || fileName.isBlank()) {
             throw new IllegalArgumentException("fileName is required");
@@ -75,6 +77,7 @@ public class UploadTools {
             @ToolParam(required = false, description = "Tags") List<String> tags,
             @ToolParam(required = false, description = "Category (default OTHER)") VideoCategory category,
             @ToolParam(required = false, description = "PUBLIC, UNLISTED or PRIVATE (default PRIVATE)") VideoVisibility visibility) throws IOException {
+        McpScopes.require(ApiKeyScope.UPLOAD);
         String userId = SecurityUtils.getCurrentUserId();
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("title is required");
@@ -102,6 +105,7 @@ public class UploadTools {
 
     @Tool(name = "get_upload_status", description = "Get processing status and transcoding progress of a video.")
     public Map<String, Object> getUploadStatus(@ToolParam(description = "Video id") Long videoId) {
+        McpScopes.require(ApiKeyScope.READ);
         VideoDTO video = videoService.viewVideo(videoId);
         TranscodeProgressManager.TranscodeProgress progress = transcodeProgressManager.getProgress(videoId);
         Map<String, Object> result = new LinkedHashMap<>();

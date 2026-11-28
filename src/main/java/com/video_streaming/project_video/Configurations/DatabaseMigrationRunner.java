@@ -28,6 +28,9 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
         executeSafe("user_info full_name index", "CREATE INDEX IF NOT EXISTS idx_user_info_full_name ON user_info (full_name);");
         executeSafe("user_info email index", "CREATE INDEX IF NOT EXISTS idx_user_info_user_email_lower ON user_info (LOWER(user_email));");
 
+        // 1b. API keys: unique lookup by hash
+        executeSafe("api_key key_hash unique index", "CREATE UNIQUE INDEX IF NOT EXISTS idx_api_key_key_hash ON api_key (key_hash);");
+
         // 2. Video metadata columns
         executeSafe("vid_metadata slug column", "ALTER TABLE vid_metadata ADD COLUMN IF NOT EXISTS slug VARCHAR(255);");
         executeSafe("vid_metadata description column", "ALTER TABLE vid_metadata ADD COLUMN IF NOT EXISTS description TEXT;");

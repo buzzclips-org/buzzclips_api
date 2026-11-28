@@ -158,4 +158,45 @@ class McpToolsTest {
         assertEquals(VideoCategory.OTHER, captor.getValue().getCategory());
         assertEquals(55L, result.get("videoId"));
     }
+
+    private void signInWithApiKey(String... scopes) {
+        java.util.List<org.springframework.security.core.GrantedAuthority> authorities = new java.util.ArrayList<>();
+        authorities.add(new org.springframework.security.core.authority.SimpleGrantedAuthority("AUTH_API_KEY"));
+        for (String scope : scopes) {
+            authorities.add(new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_" + scope));
+        }
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(USER, null, authorities));
+    }
+
+    @Test
+    void readOnlyApiKeyCannotWriteOrUpload() {
+        signInWithApiKey("READ");
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> new EngagementTools(engagementService, rateLimiter).toggleLike(1L));
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> new UploadTools(videoService, new TranscodeProgressManager(), rateLimiter).requestVideoUpload("a.mp4", "video/mp4"));
+        verifyNoInteractions(engagementService, videoService);
+    }
+
+    @Test
+    void writeScopedApiKeyCanLikeButNotUpload() {
+        signInWithApiKey("READ", "WRITE");
+        when(rateLimitingService.isAllowed(anyString(), anyInt(), anyInt())).thenReturn(true);
+
+        new EngagementTools(engagementService, rateLimiter).toggleLike(1L);
+
+        verify(engagementService).toggleLike(1L, USER);
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> new UploadTools(videoService, new TranscodeProgressManager(), rateLimiter).requestVideoUpload("a.mp4", "video/mp4"));
+    }
+
+    @Test
+    void firebaseSessionHasAllScopes() {
+        signIn();
+        when(rateLimitingService.isAllowed(anyString(), anyInt(), anyInt())).thenReturn(true);
+
+        new EngagementTools(engagementService, rateLimiter).toggleDislike(2L);
+
+        verify(engagementService).toggleDislike(2L, USER);
+    }
 }

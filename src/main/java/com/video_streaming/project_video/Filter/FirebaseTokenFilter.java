@@ -43,6 +43,19 @@ public class FirebaseTokenFilter extends OncePerRequestFilter {
         }
 
         String path = request.getServletPath();
+
+        // Personal API keys (bzk_...) are handled by ApiKeyAuthFilter and only valid on /mcp.
+        java.util.Optional<String> bearer = ApiKeyAuthFilter.bearerToken(request);
+        if (bearer.filter(com.video_streaming.project_video.Service.ApiKeyService::looksLikeApiKey).isPresent()) {
+            if (ApiKeyAuthFilter.isMcpPath(request) && isAuthenticated()) {
+                filterChain.doFilter(request, response);
+            } else {
+                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                response.getWriter().write("API keys are only accepted on /mcp");
+            }
+            return;
+        }
+
         boolean isWhitelisted = WHITELISTED_PATHS.stream()
                 .anyMatch(whitelistPattern -> pathMatcher.match(whitelistPattern, path));
 
@@ -89,5 +102,11 @@ public class FirebaseTokenFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private static boolean isAuthenticated() {
+        org.springframework.security.core.Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.isAuthenticated() && auth.getAuthorities().stream()
+                .anyMatch(a -> ApiKeyAuthFilter.API_KEY_AUTHORITY.equals(a.getAuthority()));
     }
 }
