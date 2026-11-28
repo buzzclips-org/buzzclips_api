@@ -10,8 +10,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Registers BuzzClips tools with the Spring AI MCP server (served at /mcp, see application.properties).
- * Authentication is handled by FirebaseTokenFilter: /mcp is not whitelisted, so every call needs a Firebase ID token.
+ * Registers BuzzClips tools with the Spring AI MCP server (served at /api/mcp, see application.properties).
+ * Authentication is handled by FirebaseTokenFilter: /api/mcp is not whitelisted, so every call needs a Firebase ID token.
  */
 @Configuration
 public class McpToolsConfig {

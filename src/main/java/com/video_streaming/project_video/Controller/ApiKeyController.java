@@ -13,7 +13,7 @@ import java.util.List;
 
 /**
  * Personal API keys for MCP clients. Requires a Firebase ID token: API keys themselves are only
- * accepted on /mcp, so a key can never be used to create or list other keys.
+ * accepted on /api/mcp, so a key can never be used to create or list other keys.
  */
 @RestController
 @RequiredArgsConstructor

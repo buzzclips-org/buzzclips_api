@@ -44,14 +44,14 @@ public class FirebaseTokenFilter extends OncePerRequestFilter {
 
         String path = request.getServletPath();
 
-        // Personal API keys (bzk_...) are handled by ApiKeyAuthFilter and only valid on /mcp.
+        // Personal API keys (bzk_...) are handled by ApiKeyAuthFilter and only valid on /api/mcp.
         java.util.Optional<String> bearer = ApiKeyAuthFilter.bearerToken(request);
         if (bearer.filter(com.video_streaming.project_video.Service.ApiKeyService::looksLikeApiKey).isPresent()) {
             if (ApiKeyAuthFilter.isMcpPath(request) && isAuthenticated()) {
                 filterChain.doFilter(request, response);
             } else {
                 response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                response.getWriter().write("API keys are only accepted on /mcp");
+                response.getWriter().write("API keys are only accepted on /api/mcp");
             }
             return;
         }

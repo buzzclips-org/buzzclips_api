@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Per-user rate limits for MCP write tools.
- * RateLimitingFilter picks limits by URL path, but every MCP call arrives on /mcp,
+ * RateLimitingFilter picks limits by URL path, but every MCP call arrives on /api/mcp,
  * so the same limits are enforced here per tool category.
  */
 @Component

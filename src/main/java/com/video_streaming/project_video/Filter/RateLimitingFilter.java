@@ -62,7 +62,7 @@ public class RateLimitingFilter extends OncePerRequestFilter {
             // API key management: 10 requests / 60 seconds
             return new RateLimitPolicy("api-keys", 10, 60);
         }
-        if (path.startsWith("/mcp")) {
+        if (path.startsWith("/api/mcp")) {
             // MCP endpoint: overall cap per user; per-tool limits are enforced in McpRateLimiter
             return new RateLimitPolicy("mcp", 120, 60);
         }

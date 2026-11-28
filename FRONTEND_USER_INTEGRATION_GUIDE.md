@@ -660,7 +660,7 @@ player.vttThumbnails({
 
 ## 8. Personal API Keys (MCP access) — Settings page
 
-Users create keys for AI clients (Claude Desktop, etc.) that connect to `https://buzzclips.app/mcp`. All three endpoints need the normal Firebase `Authorization: Bearer <idToken>`; API keys themselves are rejected here.
+Users create keys for AI clients (Claude Desktop, etc.) that connect to `https://buzzclips.app/api/mcp`. All three endpoints need the normal Firebase `Authorization: Bearer <idToken>`; API keys themselves are rejected here.
 
 | Method | Path | Body | Response |
 |--------|------|------|----------|

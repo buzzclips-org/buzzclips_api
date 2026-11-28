@@ -44,7 +44,7 @@ class ApiKeyAuthFilterTest {
                 .userId("u1").scopes("READ,UPLOAD").expiresAt(Instant.now().plusSeconds(60)).build()));
         MockFilterChain chain = new MockFilterChain();
 
-        filter.doFilter(request("/mcp", "bzk_good"), new MockHttpServletResponse(), chain);
+        filter.doFilter(request("/api/mcp", "bzk_good"), new MockHttpServletResponse(), chain);
 
         assertNotNull(chain.getRequest(), "request should continue down the chain");
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
@@ -59,7 +59,7 @@ class ApiKeyAuthFilterTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         MockFilterChain chain = new MockFilterChain();
 
-        filter.doFilter(request("/mcp", "bzk_bad"), response, chain);
+        filter.doFilter(request("/api/mcp", "bzk_bad"), response, chain);
 
         assertEquals(401, response.getStatus());
         assertNull(chain.getRequest());
@@ -68,7 +68,7 @@ class ApiKeyAuthFilterTest {
 
     @Test
     void ignoresFirebaseTokensAndNonMcpPaths() throws Exception {
-        filter.doFilter(request("/mcp", "eyJhbGciOiJSUzI1NiJ9.firebase"), new MockHttpServletResponse(), new MockFilterChain());
+        filter.doFilter(request("/api/mcp", "eyJhbGciOiJSUzI1NiJ9.firebase"), new MockHttpServletResponse(), new MockFilterChain());
         filter.doFilter(request("/api/keys", "bzk_good"), new MockHttpServletResponse(), new MockFilterChain());
         verifyNoInteractions(apiKeyService);
         assertNull(SecurityContextHolder.getContext().getAuthentication());

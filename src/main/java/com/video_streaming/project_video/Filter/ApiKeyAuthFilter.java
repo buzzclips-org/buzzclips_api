@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Authenticates personal API keys ("Authorization: Bearer bzk_...") on /mcp only.
+ * Authenticates personal API keys ("Authorization: Bearer bzk_...") on /api/mcp only.
  * Runs before FirebaseTokenFilter; on success the principal is the key owner's uid,
  * with one SCOPE_* authority per granted scope plus AUTH_API_KEY.
  */
@@ -39,7 +39,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
 
     public static boolean isMcpPath(HttpServletRequest request) {
         String path = request.getServletPath();
-        return "/mcp".equals(path) || path.startsWith("/mcp/");
+        return "/api/mcp".equals(path) || path.startsWith("/api/mcp/");
     }
 
     public static Optional<String> bearerToken(HttpServletRequest request) {
