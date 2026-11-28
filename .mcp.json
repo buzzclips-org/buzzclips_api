@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "buzzclips": {
+      "type": "http",
+      "url": "https://buzzclips.app/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${BUZZCLIPS_API_KEY}"
+      }
+    }
+  }
+}
