@@ -1,27 +1,32 @@
-FROM eclipse-temurin:21-jdk
+# Runtime only needs a JRE; the jar is built by Maven before docker build.
+FROM eclipse-temurin:25-jre
 
-# Set the working directory
 WORKDIR /app
 
-# Add a volume pointing to /tmp
 VOLUME /tmp
 
-# Make port 8080 available to the world outside this container
 EXPOSE 8080
 
-# Run relevant required installations
+# Pull in OS security patches, then the runtime tools the app shells out to.
 RUN apt-get update && \
-    apt-get install -y ffmpeg gettext curl && \
+    apt-get upgrade -y && \
+    apt-get install -y --no-install-recommends ffmpeg gettext-base curl && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# Copy the JAR file
+# Run as an unprivileged user instead of root.
+RUN groupadd --system app && useradd --system --gid app --home-dir /app --shell /usr/sbin/nologin app
+
 ARG JAR_FILE=target/project_video-0.0.1-SNAPSHOT.jar
-ADD ${JAR_FILE} app.jar
+COPY ${JAR_FILE} app.jar
 
 COPY entrypoint.sh /entrypoint.sh
 COPY service-account.template.json /app/secrets/service-account.template.json
 
-RUN chmod +x /entrypoint.sh
+RUN chmod 0755 /entrypoint.sh && \
+    chown -R app:app /app && \
+    chmod 0700 /app/secrets
+
+USER app
 
 ENTRYPOINT ["/entrypoint.sh"]

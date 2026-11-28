@@ -12,7 +12,14 @@ pipeline {
         disableConcurrentBuilds()
     }
 
+    parameters {
+        booleanParam(name: 'UPGRADE_JENKINS_IMAGE', defaultValue: false,
+            description: 'After deploy, move the Jenkins controller container to jenkins/jenkins:lts-jdk25 (restarts Jenkins ~30s after this build ends).')
+    }
+
     environment {
+        REQUIRED_JAVA_MAJOR = '25'
+        JENKINS_TARGET_IMAGE = 'jenkins/jenkins:lts-jdk25'
         DOCKER_BUILDKIT = '1'
         COMPOSE_DOCKER_CLI_BUILD = '1'
         MAVEN_OPTS = '-Dorg.slf4j.simpleLogger.showDateTime=true -Dorg.slf4j.simpleLogger.dateTimeFormat=HH:mm:ss'
@@ -70,6 +77,9 @@ pipeline {
                         }
                     fi
 
+                    # 4b. Ensure JDK ${REQUIRED_JAVA_MAJOR} (installs Temurin on this agent / cloud host if older)
+                    . "${WORKSPACE}/ci/java-env.sh"
+
                     mvn -v
 
                     # 5. Configure Git safe directories for Jenkins user across deployment repos
@@ -99,6 +109,8 @@ pipeline {
                         done
                     fi
 
+                    . "${WORKSPACE}/ci/java-env.sh"
+
                     # Run isolated unit tests (auth, username resolution, view tracking, health checks, SEO, slug utils)
                     mvn test
                 '''
@@ -124,6 +136,8 @@ pipeline {
                             [ -x "$mvn_dir/mvn" ] && export PATH="$mvn_dir:$PATH" && break
                         done
                     fi
+
+                    . "${WORKSPACE}/ci/java-env.sh"
 
                     # Build reproducible production jar skipping already executed unit tests
                     mvn clean package -DskipTests
@@ -161,6 +175,8 @@ pipeline {
                             [ -x "$mvn_dir/mvn" ] && export PATH="$mvn_dir:$PATH" && break
                         done
                     fi
+
+                    . "${WORKSPACE}/ci/java-env.sh"
 
                     # 3. Pull latest backend code into deployment directory
                     TARGET_BACKEND_DIR="${BACKEND_DIR}"
@@ -209,7 +225,8 @@ pipeline {
 
                     # 5. Rebuild and restart ONLY the backend container
                     echo "🔄 Rebuilding container image for ONLY service: ${SERVICE_NAME}..."
-                    $DOCKER_COMPOSE build "$SERVICE_NAME"
+                    # --pull refreshes eclipse-temurin:25-jre so JRE/OS security patches are picked up
+                    $DOCKER_COMPOSE build --pull "$SERVICE_NAME"
 
                     # Safely remove any stuck previous container to prevent 'removal in progress' daemon errors
                     echo "🧹 Ensuring clean container state..."
@@ -317,6 +334,62 @@ pipeline {
                         $DOCKER_COMPOSE logs --tail 50 "$SERVICE_NAME" 2>/dev/null || docker logs --tail 50 "$SERVICE_NAME" 2>/dev/null || true
                         echo "✅ Deployment completed (health probe non-blocking)."
                     fi
+                '''
+            }
+        }
+
+        stage('Upgrade Jenkins Image (opt-in)') {
+            when { expression { return params.UPGRADE_JENKINS_IMAGE } }
+            steps {
+                sh '''
+                    set -eu
+                    echo "☕ Upgrading Jenkins controller image to ${JENKINS_TARGET_IMAGE}"
+
+                    if [ ! -f /.dockerenv ]; then
+                        echo "ℹ️ Jenkins is not running in a container; host JDK was handled by ci/java-env.sh. Nothing to do."
+                        exit 0
+                    fi
+
+                    SELF=$(hostname)
+                    CURRENT_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$SELF")
+                    echo "📦 Current Jenkins image: ${CURRENT_IMAGE}"
+                    if [ "$CURRENT_IMAGE" = "$JENKINS_TARGET_IMAGE" ]; then
+                        docker pull "$JENKINS_TARGET_IMAGE"
+                        echo "✅ Already on ${JENKINS_TARGET_IMAGE} (pulled latest patch; takes effect on next restart)."
+                        exit 0
+                    fi
+
+                    docker pull "$JENKINS_TARGET_IMAGE"
+
+                    WORKDIR=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$SELF" 2>/dev/null || true)
+                    CONFIG_FILES=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$SELF" 2>/dev/null || true)
+                    SERVICE=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$SELF" 2>/dev/null || true)
+
+                    if [ -z "$WORKDIR" ] || [ -z "$CONFIG_FILES" ] || [ -z "$SERVICE" ]; then
+                        echo "⚠️ Jenkins container is not managed by docker compose, so it can't be recreated safely from here."
+                        echo "   Image ${JENKINS_TARGET_IMAGE} is pulled. Recreate the container with the same volumes/ports using that image."
+                        exit 0
+                    fi
+
+                    # Point the compose service at the new image (backup kept next to each file)
+                    for f in $(echo "$CONFIG_FILES" | tr ',' ' '); do
+                        if grep -Eq "image:[[:space:]]*['\\"]?jenkins/jenkins" "$f"; then
+                            cp "$f" "$f.bak.$(date +%Y%m%d%H%M%S)"
+                            sed -i -E "s#(image:[[:space:]]*['\\"]?)jenkins/jenkins[^'\\"[:space:]]*#\\1${JENKINS_TARGET_IMAGE}#" "$f"
+                            echo "📝 Updated image in $f"
+                        fi
+                    done
+
+                    COMPOSE_ARGS=""
+                    for f in $(echo "$CONFIG_FILES" | tr ',' ' '); do COMPOSE_ARGS="$COMPOSE_ARGS -f $f"; done
+
+                    # Recreate from a detached helper so this build can finish first
+                    docker run -d --rm --name jenkins-upgrader \\
+                        -v /var/run/docker.sock:/var/run/docker.sock \\
+                        -v "$WORKDIR:$WORKDIR" -w "$WORKDIR" \\
+                        docker:cli sh -c "sleep 30 && docker compose $COMPOSE_ARGS up -d --no-deps $SERVICE"
+
+                    echo "🔁 Jenkins will restart on ${JENKINS_TARGET_IMAGE} in ~30s."
                 '''
             }
         }

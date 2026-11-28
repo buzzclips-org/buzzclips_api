@@ -2,6 +2,7 @@
 
 echo "Generating service-account.json from template..."
 
+umask 077
 envsubst < /app/secrets/service-account.template.json > /app/secrets/service-account.json
 
 echo "Starting Spring Boot application..."

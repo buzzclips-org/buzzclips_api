@@ -1,7 +1,5 @@
 package com.video_streaming.project_video.Service;
 
-import com.amazonaws.services.s3.AmazonS3;
-import com.amazonaws.services.s3.model.GeneratePresignedUrlRequest;
 import com.video_streaming.project_video.DTOMapper.VideoDTOMapper;
 import com.video_streaming.project_video.DTOs.CompletePresignedUploadDTO;
 import com.video_streaming.project_video.DTOs.PresignedUploadResponseDTO;
@@ -28,9 +26,24 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import org.mockito.ArgumentCaptor;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.S3Utilities;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
 import java.io.IOException;
 import java.net.URL;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -42,8 +55,13 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 public class VideoUploadAndStreamingTest {
 
+    private static final S3Configuration PATH_STYLE = S3Configuration.builder().pathStyleAccessEnabled(true).build();
+
     @Mock
-    private AmazonS3 amazonS3;
+    private S3Client s3Client;
+
+    @Mock
+    private S3Presigner s3Presigner;
 
     @Mock
     private UserService userService;
@@ -91,7 +109,8 @@ public class VideoUploadAndStreamingTest {
     void setUp() {
         transcodeProgressManager = new TranscodeProgressManager();
         videoService = new VideoServiceImpl(
-                amazonS3,
+                s3Client,
+                s3Presigner,
                 userService,
                 videoRepository,
                 commentRepository,
@@ -107,13 +126,27 @@ public class VideoUploadAndStreamingTest {
                 jdbcTemplate
         );
         ReflectionTestUtils.setField(videoService, "bucketName", "test-bideo-bucket");
+        // Real (offline) URL helper configured like S3Config's client: path-style, ap-southeast-2.
+        lenient().when(s3Client.utilities()).thenReturn(S3Utilities.builder()
+                .region(Region.AP_SOUTHEAST_2)
+                .s3Configuration(PATH_STYLE)
+                .build());
+    }
+
+    private static HeadObjectRequest head(String key) {
+        return HeadObjectRequest.builder().bucket("test-bideo-bucket").key(key).build();
+    }
+
+    private static DeleteObjectRequest delete(String bucket, String key) {
+        return DeleteObjectRequest.builder().bucket(bucket).key(key).build();
     }
 
     @Test
     void testGeneratePresignedUploadUrl() throws Exception {
-        URL mockUrl = new URL("https://test-bideo-bucket.s3.amazonaws.com/uploads/user-1/mock-presigned-url");
-        when(amazonS3.generatePresignedUrl(any(GeneratePresignedUrlRequest.class))).thenReturn(mockUrl);
-        when(amazonS3.getUrl(eq("test-bideo-bucket"), anyString())).thenReturn(mockUrl);
+        URL mockUrl = new URL("https://s3.ap-southeast-2.amazonaws.com/test-bideo-bucket/uploads/user-1/mock-presigned-url");
+        PresignedPutObjectRequest presigned = mock(PresignedPutObjectRequest.class);
+        when(presigned.url()).thenReturn(mockUrl);
+        when(s3Presigner.presignPutObject(any(PutObjectPresignRequest.class))).thenReturn(presigned);
 
         PresignedUploadResponseDTO response = videoService.generatePresignedUploadUrl("epic_highlight.mp4", "video/mp4", "user-1");
 
@@ -123,15 +156,46 @@ public class VideoUploadAndStreamingTest {
         assertTrue(response.getS3Key().startsWith("uploads/user-1/"));
         assertTrue(response.getS3Key().contains("epic_highlight.mp4"));
         assertEquals(3600, response.getExpiresInSeconds());
-        verify(amazonS3).generatePresignedUrl(any(GeneratePresignedUrlRequest.class));
+        assertEquals("https://s3.ap-southeast-2.amazonaws.com/test-bideo-bucket/" + response.getS3Key(), response.getPublicS3Url());
+
+        ArgumentCaptor<PutObjectPresignRequest> captor = ArgumentCaptor.forClass(PutObjectPresignRequest.class);
+        verify(s3Presigner).presignPutObject(captor.capture());
+        assertEquals(Duration.ofHours(1), captor.getValue().signatureDuration());
+        assertEquals("test-bideo-bucket", captor.getValue().putObjectRequest().bucket());
+        assertEquals(response.getS3Key(), captor.getValue().putObjectRequest().key());
+        assertEquals("video/mp4", captor.getValue().putObjectRequest().contentType());
+    }
+
+    @Test
+    void testPresignedUploadUrlWithRealPresigner() {
+        // Offline signing with dummy credentials: checks the URL shape a browser will PUT to.
+        try (S3Presigner realPresigner = S3Presigner.builder()
+                .region(Region.AP_SOUTHEAST_2)
+                .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create("AKIDEXAMPLE", "secret")))
+                .serviceConfiguration(PATH_STYLE)
+                .build()) {
+            VideoServiceImpl service = new VideoServiceImpl(s3Client, realPresigner, userService, videoRepository,
+                    commentRepository, playlistVideoRepository, watchHistoryRepository, videoLikeRepository,
+                    videoRedisTemplate, viewsRedisTemplate, viewTrackingService, engagementService,
+                    senderProcessService, transcodeProgressManager, jdbcTemplate);
+            ReflectionTestUtils.setField(service, "bucketName", "buzzclips.app");
+
+            PresignedUploadResponseDTO response = service.generatePresignedUploadUrl("clip.mp4", "video/mp4", "user-1");
+            String url = response.getUploadUrl();
+
+            assertTrue(url.startsWith("https://s3.ap-southeast-2.amazonaws.com/buzzclips.app/" + response.getS3Key() + "?"), url);
+            assertTrue(url.contains("X-Amz-Expires=3600"), url);
+            assertTrue(url.contains("X-Amz-SignedHeaders=content-type%3Bhost"), url);
+            assertFalse(url.toLowerCase().contains("checksum"), "presigned PUT must not require a checksum: " + url);
+            assertEquals("https://s3.ap-southeast-2.amazonaws.com/buzzclips.app/" + response.getS3Key(), response.getPublicS3Url());
+        }
     }
 
     @Test
     void testCompletePresignedUpload() throws IOException {
         String s3Key = "uploads/creator-42/video_123.mp4";
-        URL s3Url = new URL("https://test-bideo-bucket.s3.amazonaws.com/" + s3Key);
-        when(amazonS3.doesObjectExist("test-bideo-bucket", s3Key)).thenReturn(true);
-        when(amazonS3.getUrl("test-bideo-bucket", s3Key)).thenReturn(s3Url);
+        URL s3Url = new URL("https://s3.ap-southeast-2.amazonaws.com/test-bideo-bucket/" + s3Key);
+        when(s3Client.headObject(head(s3Key))).thenReturn(HeadObjectResponse.builder().contentLength(1024L).build());
 
         UserDTO uploader = UserDTO.builder()
                 .userId("creator-42")
@@ -169,6 +233,48 @@ public class VideoUploadAndStreamingTest {
         assertNotNull(progress);
         assertEquals("QUEUED", progress.stage());
         assertEquals(5, progress.percent());
+    }
+
+    @Test
+    void testCompletePresignedUploadRejectsOversizedObject() {
+        String s3Key = "uploads/creator-42/huge.mp4";
+        ReflectionTestUtils.setField(videoService, "maxUploadBytes", 1024L);
+        when(s3Client.headObject(head(s3Key))).thenReturn(HeadObjectResponse.builder().contentLength(4096L).build());
+
+        CompletePresignedUploadDTO request = CompletePresignedUploadDTO.builder()
+                .s3Key(s3Key)
+                .videoTitle("Too big")
+                .build();
+
+        assertThrows(IllegalArgumentException.class, () -> videoService.completePresignedUpload(request, "creator-42"));
+        verify(s3Client).deleteObject(delete("test-bideo-bucket", s3Key));
+        verifyNoInteractions(senderProcessService);
+    }
+
+    @Test
+    void testCompletePresignedUploadRejectsMissingObject() {
+        String s3Key = "uploads/creator-42/missing.mp4";
+        when(s3Client.headObject(head(s3Key))).thenThrow(NoSuchKeyException.builder().statusCode(404).build());
+
+        CompletePresignedUploadDTO request = CompletePresignedUploadDTO.builder()
+                .s3Key(s3Key)
+                .videoTitle("Never uploaded")
+                .build();
+
+        assertThrows(IllegalStateException.class, () -> videoService.completePresignedUpload(request, "creator-42"));
+        verifyNoInteractions(senderProcessService);
+    }
+
+    @Test
+    void testCompletePresignedUploadRejectsOtherUsersKey() {
+        CompletePresignedUploadDTO request = CompletePresignedUploadDTO.builder()
+                .s3Key("uploads/someone-else/video.mp4")
+                .videoTitle("Not mine")
+                .build();
+
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> videoService.completePresignedUpload(request, "creator-42"));
+        verifyNoInteractions(s3Client, senderProcessService);
     }
 
     @Test
@@ -258,6 +364,8 @@ public class VideoUploadAndStreamingTest {
         verify(videoRedisTemplate).delete("video:id:" + videoId);
         verify(videoRedisTemplate).delete("video:slug:video-to-delete-777");
         verify(videoRepository).delete(video);
+        verify(s3Client).deleteObject(delete("test-bideo-bucket", "uploads/" + userId + "/orig.mp4"));
+        verify(s3Client).deleteObject(delete("test-bideo-bucket", "uploads/" + userId + "/thumb.jpg"));
     }
 
     @Test

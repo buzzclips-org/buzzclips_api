@@ -1,6 +1,5 @@
 package com.video_streaming.project_video.ServiceImplementation;
 
-import com.amazonaws.services.s3.AmazonS3;
 import com.google.firebase.FirebaseApp;
 import com.video_streaming.project_video.DTOs.SystemHealthDTO;
 import com.video_streaming.project_video.DTOs.SystemHealthDTO.ServiceStatusDTO;
@@ -15,6 +14,10 @@ import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
+import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 
 import java.lang.management.ManagementFactory;
 import java.time.Instant;
@@ -40,7 +43,7 @@ public class SystemHealthServiceImpl implements SystemHealthService {
     private ConnectionFactory rabbitConnectionFactory;
 
     @Autowired(required = false)
-    private AmazonS3 amazonS3;
+    private S3Client s3Client;
 
     @Value("${aws.s3.bucket:}")
     private String s3BucketName;
@@ -241,8 +244,8 @@ public class SystemHealthServiceImpl implements SystemHealthService {
     private static final long S3_CACHE_DURATION_MS = 15_000;
 
     private ServiceStatusDTO checkS3() {
-        if (amazonS3 == null) {
-            return ServiceStatusDTO.builder().status("DOWN").message("AmazonS3 client not configured").build();
+        if (s3Client == null) {
+            return ServiceStatusDTO.builder().status("DOWN").message("S3 client not configured").build();
         }
         long now = System.currentTimeMillis();
         ServiceStatusDTO cached = this.cachedS3Status;
@@ -255,13 +258,18 @@ public class SystemHealthServiceImpl implements SystemHealthService {
             if (s3BucketName != null && !s3BucketName.isBlank()) {
                 boolean exists = false;
                 try {
-                    exists = amazonS3.doesBucketExistV2(s3BucketName);
-                } catch (com.amazonaws.AmazonServiceException ase) {
-                    if (ase.getStatusCode() == 403) {
-                        // 403 Forbidden indicates S3 endpoint reached and credentials evaluated, but bucket list permission is restricted
+                    s3Client.headBucket(HeadBucketRequest.builder().bucket(s3BucketName).build());
+                    exists = true;
+                } catch (NoSuchBucketException nsbe) {
+                    exists = false;
+                } catch (S3Exception se) {
+                    if (se.statusCode() == 403) {
+                        // 403 Forbidden indicates S3 endpoint reached and credentials evaluated, but bucket permission is restricted
                         exists = true;
+                    } else if (se.statusCode() == 404) {
+                        exists = false;
                     } else {
-                        throw ase;
+                        throw se;
                     }
                 }
                 long latency = System.currentTimeMillis() - start;
@@ -274,7 +282,7 @@ public class SystemHealthServiceImpl implements SystemHealthService {
                 this.lastS3CheckTime = now;
                 return result;
             } else {
-                amazonS3.getS3AccountOwner();
+                s3Client.listBuckets();
                 long latency = System.currentTimeMillis() - start;
                 ServiceStatusDTO result = ServiceStatusDTO.builder()
                         .status("UP")

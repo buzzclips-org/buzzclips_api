@@ -93,7 +93,7 @@ It supports:
 
 Make sure you have the following installed:
 
-- **Java 17+**
+- **Java 25** (Temurin recommended)
 - **PostgreSQL** (for user & video metadata)
 - **Redis** (for caching)
 - **RabbitMQ** (for job queues)
@@ -150,6 +150,43 @@ POSTGRES_PASSWORD=your_password
 RABBITMQ_HOST=localhost
 REDIS_HOST=localhost
 ```
+
+---
+
+## 🤖 MCP Server (AI assistant access)
+
+The API also runs a [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp` (Streamable HTTP), so AI clients such as Claude can browse and act on BuzzClips.
+
+**Auth:** every request needs `Authorization: Bearer <Firebase ID token>`, the same token the frontend uses. Tools act as that user.
+
+**Tools**
+
+| Area | Tools |
+|------|-------|
+| Discovery | `search_videos`, `list_latest_videos`, `get_trending_videos`, `get_related_videos`, `get_video`, `get_video_by_slug`, `list_channel_videos`, `get_search_suggestions` |
+| Comments | `get_comments`, `get_comment_replies`, `add_comment`, `edit_comment` |
+| Engagement | `get_video_engagement`, `toggle_like`, `toggle_dislike` |
+| Playlists | `list_my_playlists`, `get_playlist`, `create_playlist`, `add_video_to_playlist`, `remove_video_from_playlist`, `toggle_watch_later` |
+| Creator | `get_my_channel_analytics`, `list_my_videos`, `update_video_metadata` |
+| Upload | `request_video_upload` → PUT file to the returned S3 URL → `complete_video_upload`, then `get_upload_status` |
+
+Uploads default to `PRIVATE`, accept only video MIME types, are capped by `buzzclips.mcp.max-upload-bytes` (2 GB), and can be turned off with `buzzclips.mcp.upload-enabled=false`. Write tools are rate-limited per user (same limits as the REST API).
+
+**Client config example**
+
+```json
+{
+  "mcpServers": {
+    "buzzclips": {
+      "type": "http",
+      "url": "https://buzzclips.app/mcp",
+      "headers": { "Authorization": "Bearer <FIREBASE_ID_TOKEN>" }
+    }
+  }
+}
+```
+
+Try it locally with `npx @modelcontextprotocol/inspector` pointed at `http://localhost:8080/mcp`.
 
 ---
 

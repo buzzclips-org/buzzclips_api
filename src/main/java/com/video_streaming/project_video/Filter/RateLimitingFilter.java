@@ -58,6 +58,10 @@ public class RateLimitingFilter extends OncePerRequestFilter {
             // Auth endpoints (login, register, username checks): 30 requests / 60 seconds
             return new RateLimitPolicy("auth", 30, 60);
         }
+        if (path.startsWith("/mcp")) {
+            // MCP endpoint: overall cap per user; per-tool limits are enforced in McpRateLimiter
+            return new RateLimitPolicy("mcp", 120, 60);
+        }
         if (path.startsWith("/api/vid/upload")) {
             // Upload endpoints: 10 requests / 60 seconds
             return new RateLimitPolicy("upload", 10, 60);

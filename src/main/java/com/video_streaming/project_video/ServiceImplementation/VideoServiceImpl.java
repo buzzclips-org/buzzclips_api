@@ -1,16 +1,5 @@
 package com.video_streaming.project_video.ServiceImplementation;
 
-import com.amazonaws.AmazonServiceException;
-import com.amazonaws.HttpMethod;
-import com.amazonaws.SdkClientException;
-import com.amazonaws.services.s3.AmazonS3;
-import com.amazonaws.services.s3.AmazonS3URI;
-import com.amazonaws.services.s3.model.GeneratePresignedUrlRequest;
-import com.amazonaws.services.s3.model.ListObjectsV2Request;
-import com.amazonaws.services.s3.model.ListObjectsV2Result;
-import com.amazonaws.services.s3.model.ObjectMetadata;
-import com.amazonaws.services.s3.model.PutObjectRequest;
-import com.amazonaws.services.s3.model.S3ObjectSummary;
 import com.video_streaming.project_video.DTOMapper.VideoDTOMapper;
 import com.video_streaming.project_video.DTOs.CompletePresignedUploadDTO;
 import com.video_streaming.project_video.DTOs.PresignedUploadResponseDTO;
@@ -48,12 +37,30 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import software.amazon.awssdk.awscore.exception.AwsServiceException;
+import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3Uri;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetUrlRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.model.S3Object;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.net.URL;
+import java.net.URI;
 import java.time.Duration;
 import java.util.*;
 
@@ -65,7 +72,8 @@ import static com.video_streaming.project_video.Enums.SupportVariables.cacheTTLM
 public class VideoServiceImpl implements VideoService {
 
     private static final Logger logger = LoggerFactory.getLogger(VideoServiceImpl.class);
-    private final AmazonS3 amazonS3;
+    private final S3Client s3Client;
+    private final S3Presigner s3Presigner;
     private final UserService userService;
     private final VideoRepository videoRepository;
     private final CommentRepository commentRepository;
@@ -86,6 +94,9 @@ public class VideoServiceImpl implements VideoService {
     @Value("${aws.s3.bucket}")
     private String bucketName;
 
+    @Value("${buzzclips.mcp.max-upload-bytes:2147483648}")
+    private long maxUploadBytes = 2_147_483_648L;
+
     @Value("${aws.region:ap-southeast-2}")
     private String awsRegion;
 
@@ -97,10 +108,13 @@ public class VideoServiceImpl implements VideoService {
         }
 
         try {
-            PutObjectRequest request = new PutObjectRequest(bucketName, file.getName(), file);
-            amazonS3.putObject(request);
-            return amazonS3.getUrl(bucketName, file.getName()).toString();
-        } catch (AmazonServiceException ase) {
+            PutObjectRequest request = PutObjectRequest.builder()
+                    .bucket(bucketName)
+                    .key(file.getName())
+                    .build();
+            s3Client.putObject(request, RequestBody.fromFile(file));
+            return getS3Url(bucketName, file.getName());
+        } catch (AwsServiceException ase) {
             logger.error("Service error uploading file", ase);
             return "Service error uploading file: " + ase.getMessage();
         } catch (SdkClientException sce) {
@@ -121,16 +135,20 @@ public class VideoServiceImpl implements VideoService {
         String s3Key = "uploads/" + (userId != null && !userId.isBlank() ? userId : "anonymous") + "/" + UUID.randomUUID() + "_" + cleanFileName;
         String processId = "proc_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
 
-        Date expiration = new Date(System.currentTimeMillis() + 60 * 60 * 1000L); // 1 hour expiration
-        GeneratePresignedUrlRequest generatePresignedUrlRequest = new GeneratePresignedUrlRequest(bucketName, s3Key)
-                .withMethod(HttpMethod.PUT)
-                .withExpiration(expiration);
-
+        PutObjectRequest.Builder putObjectRequest = PutObjectRequest.builder()
+                .bucket(bucketName)
+                .key(s3Key);
         if (contentType != null && !contentType.isBlank()) {
-            generatePresignedUrlRequest.setContentType(contentType);
+            // Signed into the URL: the client must send the same Content-Type header on upload.
+            putObjectRequest.contentType(contentType);
         }
 
-        URL presignedUrl = amazonS3.generatePresignedUrl(generatePresignedUrlRequest);
+        PutObjectPresignRequest presignRequest = PutObjectPresignRequest.builder()
+                .signatureDuration(Duration.ofHours(1)) // 1 hour expiration
+                .putObjectRequest(putObjectRequest.build())
+                .build();
+        PresignedPutObjectRequest presignedRequest = s3Presigner.presignPutObject(presignRequest);
+        String presignedUrl = presignedRequest.url().toString();
         String publicS3Url = getS3PublicUrl(bucketName, s3Key);
 
         transcodeProgressManager.registerProcess(
@@ -142,12 +160,35 @@ public class VideoServiceImpl implements VideoService {
         );
 
         return PresignedUploadResponseDTO.builder()
-                .uploadUrl(presignedUrl.toString())
+                .uploadUrl(presignedUrl)
                 .s3Key(s3Key)
                 .publicS3Url(publicS3Url)
                 .processId(processId)
                 .expiresInSeconds(3600)
                 .build();
+    }
+
+    private void enforceMaxUploadSize(String s3Key) {
+        long size;
+        try {
+            HeadObjectResponse metadata = s3Client.headObject(headObjectRequest(bucketName, s3Key));
+            if (metadata == null || metadata.contentLength() == null) {
+                return;
+            }
+            size = metadata.contentLength();
+        } catch (Exception e) {
+            logger.warn("Could not read S3 object size for key '{}': {}", s3Key, e.getMessage());
+            return;
+        }
+        if (maxUploadBytes > 0 && size > maxUploadBytes) {
+            try {
+                deleteObject(bucketName, s3Key);
+            } catch (Exception e) {
+                logger.warn("Failed to delete oversized upload '{}': {}", s3Key, e.getMessage());
+            }
+            throw new IllegalArgumentException("Uploaded file exceeds the maximum allowed size of "
+                    + (maxUploadBytes / (1024 * 1024)) + " MB");
+        }
     }
 
     @Override
@@ -158,18 +199,19 @@ public class VideoServiceImpl implements VideoService {
         }
 
         // Ensure that the S3 key was created for this user (prevent cross-user S3 asset claiming)
-        if (userId != null && !userId.isBlank()) {
-            String userPrefix = "uploads/" + userId + "/";
-            if (!request.getS3Key().startsWith(userPrefix) && !request.getS3Key().startsWith("uploads/anonymous/")) {
-                logger.warn("User {} attempted to complete presigned upload for mismatched S3 key: {}", userId, request.getS3Key());
-                throw new org.springframework.security.access.AccessDeniedException("Unauthorized: S3 upload key does not belong to the authenticated user");
-            }
+        if (userId == null || userId.isBlank()) {
+            throw new org.springframework.security.access.AccessDeniedException("Unauthorized: authentication is required to complete an upload");
+        }
+        String userPrefix = "uploads/" + userId + "/";
+        if (!request.getS3Key().startsWith(userPrefix) || request.getS3Key().contains("..")) {
+            logger.warn("User {} attempted to complete presigned upload for mismatched S3 key: {}", userId, request.getS3Key());
+            throw new org.springframework.security.access.AccessDeniedException("Unauthorized: S3 upload key does not belong to the authenticated user");
         }
 
         // Verify that the file actually exists on S3 before registering metadata or queueing transcoding!
         boolean exists = false;
         try {
-            exists = amazonS3.doesObjectExist(bucketName, request.getS3Key());
+            exists = doesObjectExist(bucketName, request.getS3Key());
         } catch (Exception e) {
             logger.warn("Could not check S3 object existence for key '{}': {}", request.getS3Key(), e.getMessage());
         }
@@ -179,6 +221,9 @@ public class VideoServiceImpl implements VideoService {
             throw new IllegalStateException("Video file was not found in S3 (key: " + request.getS3Key() + 
                     "). Please ensure browser upload completes successfully before triggering encoding.");
         }
+
+        // Presigned PUT URLs cannot cap object size, so enforce the limit before transcoding.
+        enforceMaxUploadSize(request.getS3Key());
 
         String s3Url = getS3PublicUrl(bucketName, request.getS3Key());
 
@@ -220,27 +265,24 @@ public class VideoServiceImpl implements VideoService {
         for (File file : files) {
             String filenameString = fileNamePrefix + "/" + file.getName();
 
-            ObjectMetadata metadata = new ObjectMetadata();
-            metadata.setContentLength(file.length());
+            PutObjectRequest.Builder request = PutObjectRequest.builder()
+                    .bucket(bucketName)
+                    .key(filenameString);
             if (file.getName().endsWith(".m3u8")) {
-                metadata.setContentType("application/vnd.apple.mpegurl");
-                metadata.setCacheControl("public, max-age=3600");
+                request.contentType("application/vnd.apple.mpegurl")
+                        .cacheControl("public, max-age=3600");
             } else if (file.getName().endsWith(".ts")) {
-                metadata.setContentType("video/MP2T");
-                metadata.setCacheControl("public, max-age=31536000, immutable");
+                request.contentType("video/MP2T")
+                        .cacheControl("public, max-age=31536000, immutable");
             } else if (file.getName().endsWith(".webp")) {
-                metadata.setContentType("image/webp");
-                metadata.setCacheControl("public, max-age=86400");
+                request.contentType("image/webp")
+                        .cacheControl("public, max-age=86400");
             } else if (file.getName().endsWith(".vtt")) {
-                metadata.setContentType("text/vtt");
-                metadata.setCacheControl("public, max-age=86400");
+                request.contentType("text/vtt")
+                        .cacheControl("public, max-age=86400");
             }
-
-            PutObjectRequest request = new PutObjectRequest(bucketName, filenameString, file);
-            if (metadata.getContentType() != null) {
-                request.setMetadata(metadata);
-            }
-            amazonS3.putObject(request);
+            // Other files get a Content-Type guessed from the extension by RequestBody.fromFile.
+            s3Client.putObject(request.build(), RequestBody.fromFile(file));
 
             if (file.getName().endsWith(".m3u8")) {
                 if ("master.m3u8".equalsIgnoreCase(file.getName()) || s3FileURL == null) {
@@ -736,14 +778,15 @@ public class VideoServiceImpl implements VideoService {
         if (video.getM3u8Url() != null && !video.getM3u8Url().isBlank()) {
             try {
                 String cleanUrl = stripQueryParams(video.getM3u8Url());
-                AmazonS3URI hlsUri = new AmazonS3URI(cleanUrl);
-                String key = hlsUri.getKey();
+                S3Uri hlsUri = parseS3Uri(cleanUrl);
+                String bucket = hlsUri.bucket().orElseThrow();
+                String key = hlsUri.key().orElseThrow();
                 int lastSlashIndex = key.lastIndexOf('/');
                 if (lastSlashIndex > 0) {
                     String prefix = key.substring(0, lastSlashIndex + 1);
-                    deleteS3DirectoryByPrefix(hlsUri.getBucket(), prefix);
+                    deleteS3DirectoryByPrefix(bucket, prefix);
                 } else {
-                    amazonS3.deleteObject(hlsUri.getBucket(), key);
+                    deleteObject(bucket, key);
                 }
             } catch (Exception e) {
                 logger.warn("Could not parse HLS folder URI {}: {}. Attempting fallback key deletion.", video.getM3u8Url(), e.getMessage());
@@ -770,21 +813,59 @@ public class VideoServiceImpl implements VideoService {
             String cleanKey = key.startsWith("/") ? key.substring(1) : key;
             return "https://s3." + region + ".amazonaws.com/" + bucket + "/" + cleanKey;
         }
-        return amazonS3.getUrl(bucket, key).toString();
+        return getS3Url(bucket, key);
+    }
+
+    private String getS3Url(String bucket, String key) {
+        return s3Client.utilities()
+                .getUrl(GetUrlRequest.builder().bucket(bucket).key(key).build())
+                .toString();
+    }
+
+    private S3Uri parseS3Uri(String url) {
+        S3Uri uri = s3Client.utilities().parseUri(URI.create(url));
+        if (uri.bucket().isEmpty() || uri.key().isEmpty()) {
+            throw new IllegalArgumentException("Not an S3 object URL: " + url);
+        }
+        return uri;
+    }
+
+    private void deleteObject(String bucket, String key) {
+        s3Client.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(key).build());
+    }
+
+    private static HeadObjectRequest headObjectRequest(String bucket, String key) {
+        return HeadObjectRequest.builder().bucket(bucket).key(key).build();
+    }
+
+    private boolean doesObjectExist(String bucket, String key) {
+        try {
+            s3Client.headObject(headObjectRequest(bucket, key));
+            return true;
+        } catch (NoSuchKeyException e) {
+            return false;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return false;
+            }
+            throw e;
+        }
     }
 
     private void deleteS3UrlSafe(String s3Url) {
         if (s3Url == null || s3Url.isBlank()) return;
         try {
             String cleanUrl = stripQueryParams(s3Url);
-            AmazonS3URI uri = new AmazonS3URI(cleanUrl);
-            amazonS3.deleteObject(uri.getBucket(), uri.getKey());
-            logger.info("Deleted S3 asset: bucket={}, key={}", uri.getBucket(), uri.getKey());
+            S3Uri uri = parseS3Uri(cleanUrl);
+            String bucket = uri.bucket().orElseThrow();
+            String key = uri.key().orElseThrow();
+            deleteObject(bucket, key);
+            logger.info("Deleted S3 asset: bucket={}, key={}", bucket, key);
         } catch (Exception e) {
             try {
                 String key = extractKeyFromUrl(s3Url);
                 if (key != null) {
-                    amazonS3.deleteObject(bucketName, key);
+                    deleteObject(bucketName, key);
                     logger.info("Deleted S3 asset via fallback key extraction: {}", key);
                 }
             } catch (Exception ex) {
@@ -814,18 +895,21 @@ public class VideoServiceImpl implements VideoService {
     }
 
     private void deleteS3DirectoryByPrefix(String bucket, String prefix) {
-        ListObjectsV2Request listRequest = new ListObjectsV2Request()
-                .withBucketName(bucket)
-                .withPrefix(prefix);
-        ListObjectsV2Result result;
+        String continuationToken = null;
+        ListObjectsV2Response result;
         do {
-            result = amazonS3.listObjectsV2(listRequest);
-            for (S3ObjectSummary summary : result.getObjectSummaries()) {
-                amazonS3.deleteObject(bucket, summary.getKey());
-                logger.debug("Deleted S3 chunk: {}", summary.getKey());
+            ListObjectsV2Request listRequest = ListObjectsV2Request.builder()
+                    .bucket(bucket)
+                    .prefix(prefix)
+                    .continuationToken(continuationToken)
+                    .build();
+            result = s3Client.listObjectsV2(listRequest);
+            for (S3Object object : result.contents()) {
+                deleteObject(bucket, object.key());
+                logger.debug("Deleted S3 chunk: {}", object.key());
             }
-            listRequest.setContinuationToken(result.getNextContinuationToken());
-        } while (result.isTruncated());
+            continuationToken = result.nextContinuationToken();
+        } while (Boolean.TRUE.equals(result.isTruncated()));
         logger.info("Completed S3 directory deletion for prefix: {}", prefix);
     }
 
